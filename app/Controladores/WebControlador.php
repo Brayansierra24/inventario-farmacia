@@ -2,26 +2,25 @@
 namespace App\Controladores;
 
 use App\Nucleo\ErrorNegocio;
-use App\Servicios\AutenticacionServicio;
-use App\Servicios\MedicamentoServicio;
-use App\Servicios\MovimientoServicio;
+use App\Servicios\CatalogoServicio;
+use App\Servicios\InventarioServicio;
+use App\Servicios\SesionServicio;
 
-/** Páginas HTML del sitio. Usa los mismos servicios que la API. */
+/** Recibe cada petición del navegador, llama a los servicios y muestra una vista. */
 class WebControlador
 {
     public function __construct(
-        private AutenticacionServicio $autenticacion,
-        private MedicamentoServicio $medicamentos,
-        private MovimientoServicio $movimientos,
+        private SesionServicio $sesion,
+        private CatalogoServicio $catalogo,
+        private InventarioServicio $inventario,
     ) {}
 
     public function atender(string $metodo, string $ruta): void
     {
-        session_start(['cookie_httponly' => true, 'cookie_samesite' => 'Lax', 'use_strict_mode' => true]);
         $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
 
         // Protección CSRF: todo formulario debe traer el código de la sesión.
-        if ($metodo === 'POST' && !hash_equals($_SESSION['csrf'], (string) $this->campo('csrf'))) {
+        if ($metodo === 'POST' && !hash_equals($_SESSION['csrf'], $this->campo('csrf'))) {
             $this->avisar('El formulario venció. Inténtalo de nuevo.', 'error');
             $this->ir('/');
             return;
@@ -36,30 +35,48 @@ class WebControlador
         }
 
         try {
-            if (preg_match('#^/medicamentos/(\d{1,10})/(editar|eliminar)$#D', $ruta, $m)) {
-                if ($m[2] === 'editar') {
-                    $this->formulario($metodo, (int) $m[1]);
-                    return;
-                }
-                if ($metodo === 'POST') {
-                    $this->medicamentos->eliminar((int) $m[1]);
-                    $this->avisar('Medicamento eliminado.');
-                    $this->ir('/medicamentos');
-                    return;
-                }
-            }
-            match ("$metodo $ruta") {
-                'GET /'                                                  => $this->panel(),
-                'GET /medicamentos'                                      => $this->listado(),
-                'GET /medicamentos/nuevo', 'POST /medicamentos/nuevo'    => $this->formulario($metodo),
-                'GET /movimientos', 'POST /movimientos'                  => $this->movimientos($metodo),
-                'POST /logout'                                           => $this->logout(),
-                default => throw new ErrorNegocio('La página no existe.', 404),
-            };
+            $this->resolver($metodo, $ruta);
         } catch (ErrorNegocio $error) {
+            if ($error->getCode() === 401) { // el token dura 2 horas
+                $this->cerrar('Tu sesión venció. Entra de nuevo.');
+                return;
+            }
             http_response_code($error->getCode());
-            $this->vista('error', ['titulo' => 'No encontrado', 'mensaje' => $error->getMessage()]);
+            $this->vista('error', ['titulo' => 'No se pudo completar', 'mensaje' => $error->getMessage()]);
         }
+    }
+
+    private function resolver(string $metodo, string $ruta): void
+    {
+        if (preg_match('#^/medicamentos/(\d{1,9})/(editar|estado|lotes)$#D', $ruta, $m)) {
+            $id = (int) $m[1];
+            if ($m[2] === 'editar') {
+                $this->formularioMedicamento($metodo, $id);
+                return;
+            }
+            if ($m[2] === 'lotes') {
+                $this->lotes($metodo, $id);
+                return;
+            }
+            if ($metodo === 'POST') {
+                $activo = $this->campo('activo') === '1';
+                $this->catalogo->cambiarEstado($id, $activo);
+                $this->avisar($activo ? 'Medicamento activado.' : 'Medicamento desactivado.');
+                $this->ir('/medicamentos');
+                return;
+            }
+        }
+        match ("$metodo $ruta") {
+            'GET /'                                               => $this->panel(),
+            'GET /medicamentos'                                   => $this->medicamentos(),
+            'GET /medicamentos/nuevo', 'POST /medicamentos/nuevo' => $this->formularioMedicamento($metodo),
+            'GET /entradas', 'POST /entradas'                     => $this->movimiento($metodo, 'entrada'),
+            'GET /salidas', 'POST /salidas'                       => $this->movimiento($metodo, 'salida'),
+            'GET /movimientos'                                    => $this->historial(),
+            'GET /catalogos', 'POST /catalogos'                   => $this->catalogos($metodo),
+            'POST /logout'                                        => $this->cerrar('Sesión cerrada.'),
+            default => throw new ErrorNegocio('La página no existe.', 404),
+        };
     }
 
     private function login(string $metodo): void
@@ -67,9 +84,10 @@ class WebControlador
         $error = null;
         if ($metodo === 'POST') {
             try {
-                $usuario = $this->autenticacion->validar($_POST);
+                $respuesta = $this->sesion->entrar($_POST);
                 session_regenerate_id(true);
-                $_SESSION['usuario'] = $usuario;
+                $_SESSION['token'] = $respuesta['token'];
+                $_SESSION['usuario'] = $respuesta['usuario'];
                 $this->ir('/');
                 return;
             } catch (ErrorNegocio $e) {
@@ -77,79 +95,143 @@ class WebControlador
                 $error = $e->getMessage();
             }
         }
-        $this->vista('login', ['titulo' => 'Iniciar sesión', 'error' => $error]);
+        $this->vista('login', ['titulo' => 'Iniciar sesión', 'error' => $error, 'correo' => $this->campo('correo')]);
     }
 
-    private function logout(): void
+    private function cerrar(string $aviso): void
     {
         $_SESSION = [];
         session_regenerate_id(true);
+        $this->avisar($aviso);
         $this->ir('/login');
     }
 
     private function panel(): void
     {
         $this->vista('panel', [
-            'titulo'  => 'Inicio',
-            'total'   => count($this->medicamentos->listar()),
-            'alertas' => $this->medicamentos->alertas(),
+            'titulo' => 'Inicio', 'resumen' => $this->inventario->resumen(), 'alertas' => $this->inventario->alertas(),
         ]);
     }
 
-    private function listado(): void
+    private function medicamentos(): void
     {
-        $buscar = (string) $this->campo('buscar', $_GET);
+        $buscar = trim($this->campo('buscar', $_GET));
         $this->vista('medicamentos', [
             'titulo' => 'Medicamentos', 'buscar' => $buscar,
-            'medicamentos' => $this->medicamentos->listar($buscar),
+            'medicamentos' => $this->catalogo->medicamentos($buscar),
         ]);
     }
 
     /** Sirve para crear (sin id) y para editar (con id). */
-    private function formulario(string $metodo, ?int $id = null): void
+    private function formularioMedicamento(string $metodo, ?int $id = null): void
     {
-        $datos = $id ? $this->medicamentos->obtener($id) : [];
+        $datos = $id ? $this->catalogo->medicamento($id) : [];
         $error = null;
         if ($metodo === 'POST') {
-            try {
-                $id ? $this->medicamentos->actualizar($id, $_POST)
-                    : $this->medicamentos->crear($_POST, $_SESSION['usuario']['id']);
-                $this->avisar($id ? 'Cambios guardados.' : 'Medicamento creado.');
+            $error = $this->intentar(function () use ($id) {
+                $this->catalogo->guardarMedicamento($_POST, $id);
+                $this->avisar($id ? 'Cambios guardados.' : 'Medicamento creado. Registra una entrada para darle stock.');
                 $this->ir('/medicamentos');
+            });
+            if ($error === null) {
                 return;
-            } catch (ErrorNegocio $e) {
-                http_response_code($e->getCode());
-                $error = $e->getMessage();
-                $datos = array_filter($_POST, 'is_string') + $datos;
             }
+            $datos = array_filter($_POST, 'is_string') + $datos;
         }
         $this->vista('formulario', [
             'titulo' => $id ? 'Editar medicamento' : 'Nuevo medicamento',
-            'id' => $id, 'm' => $datos, 'error' => $error,
-            'categorias' => $this->medicamentos->categorias(),
+            'm' => $datos, 'error' => $error, 'categorias' => $this->catalogo->categorias(),
         ]);
     }
 
-    private function movimientos(string $metodo): void
+    /** Lotes de un medicamento y baja de unidades de un lote. */
+    private function lotes(string $metodo, int $id): void
     {
         $error = null;
         if ($metodo === 'POST') {
-            try {
-                $r = $this->movimientos->registrar($_POST, $_SESSION['usuario']['id']);
-                $this->avisar(ucfirst($r['tipo']) . " registrada. Stock actual: {$r['stock_resultante']}.");
-                $this->ir('/movimientos');
+            $error = $this->intentar(function () use ($id) {
+                $this->inventario->registrar('baja', ['medicamento_id' => $id] + $_POST);
+                $this->avisar('Baja registrada.');
+                $this->ir("/medicamentos/$id/lotes");
+            });
+            if ($error === null) {
                 return;
-            } catch (ErrorNegocio $e) {
-                http_response_code($e->getCode());
-                $error = $e->getMessage();
             }
         }
-        $this->vista('movimientos', [
-            'titulo' => 'Entradas y salidas', 'error' => $error,
-            'datos' => array_filter($metodo === 'POST' ? $_POST : $_GET, 'is_string'),
-            'medicamentos' => $this->medicamentos->listar(),
-            'movimientos' => $this->movimientos->listar(),
+        $this->vista('lotes', [
+            'titulo' => 'Lotes', 'error' => $error, 'datos' => array_filter($_POST, 'is_string'),
+            'm' => $this->catalogo->medicamento($id), 'lotes' => $this->inventario->lotes($id),
         ]);
+    }
+
+    /** Formularios de entrada y de salida. */
+    private function movimiento(string $metodo, string $tipo): void
+    {
+        $error = null;
+        if ($metodo === 'POST') {
+            $error = $this->intentar(function () use ($tipo) {
+                $r = $this->inventario->registrar($tipo, $_POST);
+                $lotes = array_map(fn($d) => "{$d['cantidad']} del lote {$d['numero_lote']}", $r['detalle']);
+                $this->avisar(ucfirst($tipo) . ' registrada: ' . implode(', ', $lotes) . '.');
+                $this->ir('/movimientos');
+            });
+            if ($error === null) {
+                return;
+            }
+        }
+        $this->vista($tipo, [
+            'titulo' => "Registrar $tipo", 'error' => $error,
+            'datos' => array_filter($metodo === 'POST' ? $_POST : $_GET, 'is_string'),
+            'medicamentos' => array_filter($this->catalogo->medicamentos(), fn($m) => $m['activo']),
+            'proveedores' => $tipo === 'entrada' ? $this->catalogo->proveedores() : [],
+        ]);
+    }
+
+    private function historial(): void
+    {
+        $antesDe = filter_var($_GET['antes_de'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $this->vista('movimientos', [
+            'titulo' => 'Movimientos', 'movimientos' => $this->inventario->movimientos($antesDe ?: null),
+        ]);
+    }
+
+    private function catalogos(string $metodo): void
+    {
+        $error = null;
+        if ($metodo === 'POST') {
+            $error = $this->intentar(function () {
+                if ($this->campo('tipo') === 'categoria') {
+                    $this->catalogo->crearCategoria($_POST);
+                    $this->avisar('Categoría creada.');
+                } else {
+                    $this->catalogo->crearProveedor($_POST);
+                    $this->avisar('Proveedor creado.');
+                }
+                $this->ir('/catalogos');
+            });
+            if ($error === null) {
+                return;
+            }
+        }
+        $this->vista('catalogos', [
+            'titulo' => 'Catálogos', 'error' => $error, 'datos' => array_filter($_POST, 'is_string'),
+            'categorias' => $this->catalogo->categorias(), 'proveedores' => $this->catalogo->proveedores(),
+        ]);
+    }
+
+    /** Ejecuta una acción. Devuelve el mensaje si los datos no sirven, para mostrarlo en el mismo formulario. */
+    private function intentar(callable $accion): ?string
+    {
+        try {
+            $accion();
+            return null;
+        } catch (ErrorNegocio $error) {
+            if (!in_array($error->getCode(), [409, 422, 503], true)) {
+                throw $error;
+            }
+            http_response_code($error->getCode());
+            return $error->getMessage();
+        }
     }
 
     private function campo(string $nombre, ?array $origen = null): string
@@ -174,6 +256,7 @@ class WebControlador
         require_once __DIR__ . '/../Vistas/funciones.php';
         $aviso = $_SESSION['aviso'] ?? null;
         unset($_SESSION['aviso']);
+        $gestor = isset($_SESSION['usuario']) && SesionServicio::esGestor($_SESSION['usuario']);
         extract($datos);
         ob_start();
         require __DIR__ . "/../Vistas/$nombre.php";

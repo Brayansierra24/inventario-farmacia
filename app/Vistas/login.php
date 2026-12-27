@@ -1,9 +1,9 @@
 <section class="login">
-    <h1>Inventario de farmacia</h1>
-    <?php if ($error): ?><p class="aviso error" role="alert"><?= e($error) ?></p><?php endif ?>
+    <h1>FarmaStock</h1>
+    <?= mostrarError($error) ?>
     <form method="post" action="/login" class="campos">
         <?= csrf() ?>
-        <label>Usuario <input name="usuario" autocomplete="username" required autofocus></label>
+        <label>Correo <input name="correo" type="email" autocomplete="username" required autofocus value="<?= e($correo) ?>"></label>
         <label>Contraseña <input name="clave" type="password" autocomplete="current-password" required></label>
         <button class="boton">Entrar</button>
     </form>

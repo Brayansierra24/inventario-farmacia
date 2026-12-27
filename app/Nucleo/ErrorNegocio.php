@@ -1,7 +1,7 @@
 <?php
 namespace App\Nucleo;
 
-/** Regla de negocio incumplida. El código es el estado HTTP que devolverá la API. */
+/** Operación rechazada, por la web o por la API. El código es el estado HTTP. */
 class ErrorNegocio extends \RuntimeException
 {
     public function __construct(string $mensaje, int $codigoHttp = 422)

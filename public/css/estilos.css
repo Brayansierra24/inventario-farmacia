@@ -41,6 +41,8 @@ label input, label select { margin-top: 4px; font-size: 1rem; font-weight: 400; 
 .fila { display: flex; flex-wrap: wrap; align-items: flex-end; }
 .crece { flex: 1 1 240px; }
 .corto { width: 110px; }
+.medio { flex: 1 1 150px; }
+.columnas .campos { margin-bottom: 14px; }
 .botones { display: flex; align-items: center; gap: 18px; }
 .nota { align-self: end; margin: 0; color: var(--gris); }
 .buscador { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
@@ -68,6 +70,7 @@ td small { display: block; color: var(--gris); }
 .acciones { display: flex; gap: 14px; }
 .etiqueta { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: .8rem; font-weight: 600; white-space: nowrap; }
 .ambar { background: #fdefc8; color: #6d4a00; }
+.gris { background: #e4e9e7; color: #43514c; }
 .rojo { background: #fbdada; color: #8a1616; }
 
 /* Mensajes */

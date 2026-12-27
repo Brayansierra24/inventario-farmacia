@@ -1,49 +1,33 @@
-<h1>Entradas y salidas</h1>
-<?php if ($error): ?><p class="aviso error" role="alert"><?= e($error) ?></p><?php endif ?>
-<form method="post" action="/movimientos" class="campos fila">
-    <?= csrf() ?>
-    <label class="crece">Medicamento
-        <select name="medicamento_id" required>
-            <option value="">Elige uno</option>
-            <?php foreach ($medicamentos as $m): ?>
-                <option value="<?= $m['id'] ?>"<?= $m['id'] == ($datos['medicamento_id'] ?? 0) ? ' selected' : '' ?>>
-                    <?= e("{$m['nombre']} · lote {$m['lote']} · hay {$m['stock']}") ?>
-                </option>
-            <?php endforeach ?>
-        </select>
-    </label>
-    <label>Tipo
-        <select name="tipo">
-            <option value="entrada">Entrada</option>
-            <option value="salida"<?= ($datos['tipo'] ?? '') === 'salida' ? ' selected' : '' ?>>Salida</option>
-        </select>
-    </label>
-    <label class="corto">Cantidad <input type="number" name="cantidad" min="1" required value="<?= e($datos['cantidad'] ?? '') ?>"></label>
-    <label class="crece">Motivo (opcional) <input name="motivo" maxlength="150" value="<?= e($datos['motivo'] ?? '') ?>"></label>
-    <button class="boton">Registrar</button>
-</form>
-
-<h2>Historial</h2>
+<div class="encabezado">
+    <h1>Movimientos</h1>
+    <div class="botones">
+        <a class="boton" href="/entradas">Registrar entrada</a>
+        <a class="boton secundario" href="/salidas">Registrar salida</a>
+    </div>
+</div>
 <?php if (!$movimientos): ?>
-    <p class="vacio">Aún no hay movimientos.</p>
+    <p class="vacio">No hay movimientos para mostrar.</p>
 <?php else: ?>
     <div class="tabla"><table>
         <thead><tr>
             <th>Fecha</th><th>Medicamento</th><th>Tipo</th><th class="num">Cantidad</th>
-            <th class="num">Stock resultante</th><th>Motivo</th><th>Usuario</th>
+            <th class="num">Saldo del lote</th><th>Motivo</th><th>Responsable</th>
         </tr></thead>
         <tbody>
         <?php foreach ($movimientos as $v): ?>
             <tr>
-                <td><?= fecha($v['fecha'], 'd/m/Y H:i') ?></td>
-                <td><?= e($v['medicamento']) ?><small>Lote <?= e($v['lote']) ?></small></td>
-                <td><?= $v['tipo'] === 'entrada' ? 'Entrada' : 'Salida' ?></td>
-                <td class="num"><?= ($v['tipo'] === 'entrada' ? '+' : '−') . $v['cantidad'] ?></td>
-                <td class="num"><?= $v['stock_resultante'] ?></td>
+                <td><?= fechaHora($v['fecha']) ?></td>
+                <td><?= e($v['medicamento']) ?><small>Lote <?= e($v['numero_lote']) ?></small></td>
+                <td><?= e(ucfirst(strtolower($v['tipo']))) ?></td>
+                <td class="num"><?= ($v['tipo'] === 'ENTRADA' ? '+' : '−') . $v['cantidad'] ?></td>
+                <td class="num"><?= $v['saldo_lote'] ?></td>
                 <td><?= e($v['motivo']) ?></td>
-                <td><?= e($v['usuario']) ?></td>
+                <td><?= e($v['responsable']) ?></td>
             </tr>
         <?php endforeach ?>
         </tbody>
     </table></div>
+    <?php if (count($movimientos) === 100): ?>
+        <p><a href="/movimientos?antes_de=<?= end($movimientos)['id'] ?>">Ver anteriores</a></p>
+    <?php endif ?>
 <?php endif ?>

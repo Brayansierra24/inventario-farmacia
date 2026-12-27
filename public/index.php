@@ -1,22 +1,16 @@
 <?php
-/** Punto de entrada único: arma las capas y envía la petición a la web o a la API. */
+/** Punto de entrada único: arma las capas y envía la petición al controlador. */
 
-use App\Controladores\ApiControlador;
 use App\Controladores\WebControlador;
-use App\Nucleo\Conexion;
-use App\Repositorios\MedicamentoRepositorio;
-use App\Repositorios\MovimientoRepositorio;
-use App\Repositorios\UsuarioRepositorio;
-use App\Servicios\AutenticacionServicio;
-use App\Servicios\MedicamentoServicio;
-use App\Servicios\MovimientoServicio;
+use App\Nucleo\ClienteApi;
+use App\Servicios\CatalogoServicio;
+use App\Servicios\InventarioServicio;
+use App\Servicios\SesionServicio;
 
 $ruta = strtok($_SERVER['REQUEST_URI'], '?') ?: '/';
 if (PHP_SAPI === 'cli-server' && $ruta !== '/' && is_file(__DIR__ . $ruta)) {
     return false; // archivos estáticos (CSS)
 }
-$ruta = rtrim($ruta, '/') ?: '/';
-$esApi = str_starts_with($ruta, '/api/');
 
 ini_set('display_errors', '0');
 date_default_timezone_set('America/Bogota');
@@ -30,28 +24,14 @@ spl_autoload_register(function (string $clase) {
 });
 
 try {
-    $config = __DIR__ . '/../config/config.php';
-    if (!is_file($config)) {
-        throw new RuntimeException('Falta config/config.php: copia config.example.php y escribe tus datos de MySQL.');
-    }
-    $bd = new Conexion(require $config);
+    session_start(['cookie_httponly' => true, 'cookie_samesite' => 'Lax', 'use_strict_mode' => true]);
+    // El token queda en el servidor PHP; el navegador nunca lo recibe.
+    $api = new ClienteApi(require __DIR__ . '/../config/api.php', $_SESSION['token'] ?? null);
 
-    $repoMedicamentos = new MedicamentoRepositorio($bd);
-    $autenticacion = new AutenticacionServicio(new UsuarioRepositorio($bd));
-    $movimientos = new MovimientoServicio($bd, $repoMedicamentos, new MovimientoRepositorio($bd));
-    $medicamentos = new MedicamentoServicio($bd, $repoMedicamentos, $movimientos);
-
-    $controlador = $esApi ? ApiControlador::class : WebControlador::class;
-    (new $controlador($autenticacion, $medicamentos, $movimientos))->atender($_SERVER['REQUEST_METHOD'], $ruta);
+    (new WebControlador(new SesionServicio($api), new CatalogoServicio($api), new InventarioServicio($api)))
+        ->atender($_SERVER['REQUEST_METHOD'], rtrim($ruta, '/') ?: '/');
 } catch (Throwable $error) {
     error_log((string) $error); // el detalle queda en la consola, no en la página
-    $mensaje = $error instanceof PDOException
-        ? 'No se pudo usar la base de datos. Revisa que MySQL esté encendido y los datos de config/config.php.'
-        : (is_file($config) ? 'Ocurrió un error inesperado.' : $error->getMessage());
-    if ($esApi) {
-        ApiControlador::responder(500, ['error' => $mensaje]);
-    } else {
-        http_response_code(500);
-        echo '<!doctype html><meta charset="utf-8"><title>Error</title><p>' . htmlspecialchars($mensaje) . '</p>';
-    }
+    http_response_code(500);
+    echo '<!doctype html><meta charset="utf-8"><title>Error</title><p>Ocurrió un error inesperado.</p>';
 }
