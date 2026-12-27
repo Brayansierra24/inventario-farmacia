@@ -59,6 +59,8 @@ flowchart TD
     R --> B[(MySQL)]
 ```
 
+Los diagramas de componentes, despliegue, secuencia y base de datos están en [`diagramas/`](diagramas/README.md).
+
 | Carpeta | Capa | Qué hace |
 |---|---|---|
 | `public/` | Entrada | `index.php` recibe todas las peticiones; `css/` tiene los estilos |
